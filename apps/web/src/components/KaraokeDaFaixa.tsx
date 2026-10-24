@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { karaoke, PrecisaDeConta, type KaraokeParaTocar } from '@/lib/karaoke'
 import { rastrear } from '@/lib/track'
 import { voltarAPaginaAnterior } from '@/lib/paginas-visitadas'
+import { manterEcraLigado } from '@/lib/ecra-ligado'
 import { PalcoDoKaraoke } from './PalcoDoKaraoke'
 import { fonteDoKaraoke } from '@/app/fontes/karaoke'
 
@@ -52,6 +53,10 @@ export function KaraokeDaFaixa({ projectSlug, blocoId }: { projectSlug: string; 
   const audio = useRef<HTMLAudioElement>(null)
   const [tempoMs, definirTempoMs] = useTempoDoAudio(audio, tocando)
   const contouPlay = useRef(false)
+  /** A faixa que está no elemento agora: os eventos do áudio leem daqui, e não do último desenho. */
+  const atual = useRef<KaraokeParaTocar | null>(null)
+  /** O karaokê seguinte, já carregado, para entrar no próprio fim desta faixa. */
+  const seguinte = useRef<KaraokeParaTocar | null>(null)
 
   useEffect(() => {
     let vivo = true
@@ -74,6 +79,41 @@ export function KaraokeDaFaixa({ projectSlug, blocoId }: { projectSlug: string; 
   }, [projectSlug, blocoId])
 
   /*
+    O ÁUDIO É SEMPRE O MESMO ELEMENTO (24/10).
+
+    A fonte é posta aqui, e não no `src` do JSX, porque no fim de cada faixa a
+    seguinte entra NESTE elemento, dentro do próprio `ended` — é o que o iPhone
+    deixa tocar sem um novo toque, a mesma razão do tocador das músicas. Com o
+    `src` no JSX, o React voltaria a pô-lo depois e a música recomeçava.
+  */
+  useEffect(() => {
+    const el = audio.current
+    if (!el || !dados) return
+    atual.current = dados
+    const fonte = new URL(dados.faixa.audio, window.location.href).href
+    if (el.src !== fonte) el.src = fonte
+  }, [dados])
+
+  /* O seguinte vem já, para o fim desta faixa não esperar pela rede. */
+  useEffect(() => {
+    seguinte.current = null
+    const id = dados?.proxima?.id
+    if (!id) return
+    let vivo = true
+    karaoke
+      .paraTocar(projectSlug, id)
+      .then((d) => {
+        if (vivo) seguinte.current = d
+      })
+      .catch(() => {})
+    return () => {
+      vivo = false
+    }
+  }, [projectSlug, dados])
+
+  useEffect(() => () => manterEcraLigado(false), [])
+
+  /*
     SAIR DO KARAOKÊ É VOLTAR À FAIXA, e não ao princípio da letra.
 
     Ele descreveu-o em 21/09: "estou na Letra D, desço até Carta de Amor de
@@ -82,7 +122,7 @@ export function KaraokeDaFaixa({ projectSlug, blocoId }: { projectSlug: string; 
     sua âncora (`cartao-<id>`) — faltava o caminho de volta trazê-la.
   */
   const voltar = dados
-    ? `/${projectSlug}/${dados.conteudo.slug}#cartao-${blocoId}`
+    ? `/${projectSlug}/${dados.conteudo.slug}#cartao-${dados.faixa.id}`
     : `/${projectSlug}`
 
   if (erro) {
@@ -221,7 +261,6 @@ export function KaraokeDaFaixa({ projectSlug, blocoId }: { projectSlug: string; 
 
       <audio
         ref={audio}
-        src={dados.faixa.audio}
         preload="auto"
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration
@@ -229,29 +268,56 @@ export function KaraokeDaFaixa({ projectSlug, blocoId }: { projectSlug: string; 
         }}
         onPlay={() => {
           definirTocando(true)
+          manterEcraLigado(true)
+          const f = atual.current ?? dados
           // Tocar no karaokê é ouvir a faixa: conta nas métricas dela, uma vez
           // por visita, com a marca de onde veio.
           if (!contouPlay.current) {
             contouPlay.current = true
             void rastrear({
-              projectId: dados.projeto.id,
-              contentId: dados.conteudo.id,
+              projectId: f.projeto.id,
+              contentId: f.conteudo.id,
               type: 'MEDIA_PLAY',
-              props: { blockId: dados.faixa.id, modo: 'karaoke' },
+              props: { blockId: f.faixa.id, modo: 'karaoke' },
             })
           }
         }}
-        onPause={() => definirTocando(false)}
-        onEnded={() => {
+        onPause={() => {
           definirTocando(false)
-          definirAcabou(true)
+          manterEcraLigado(false)
+        }}
+        onEnded={() => {
+          const terminada = atual.current ?? dados
+          definirTocando(false)
           contouPlay.current = false
           void rastrear({
-            projectId: dados.projeto.id,
-            contentId: dados.conteudo.id,
+            projectId: terminada.projeto.id,
+            contentId: terminada.conteudo.id,
             type: 'MEDIA_COMPLETE',
-            props: { blockId: dados.faixa.id, modo: 'karaoke' },
+            props: { blockId: terminada.faixa.id, modo: 'karaoke' },
           })
+
+          /*
+            A SEGUINTE ENTRA SOZINHA (24/10), no mesmo elemento e já, sem
+            esperar pelo React: trocar a fonte e tocar dentro do `ended` é o que
+            o iPhone aceita sem um novo toque. O endereço acompanha, para quem
+            sair ou recarregar voltar à faixa que estava a cantar.
+          */
+          const proxima = seguinte.current
+          const el = audio.current
+          if (proxima && el) {
+            seguinte.current = null
+            atual.current = proxima
+            el.src = new URL(proxima.faixa.audio, window.location.href).href
+            void el.play().catch(() => definirTocando(false))
+            definirDados(proxima)
+            definirDuracaoMs(proxima.faixa.duracaoMs ?? 0)
+            definirTempoMs(0)
+            definirAcabou(false)
+            window.history.replaceState(window.history.state, '', `/${projectSlug}/karaoke/${proxima.faixa.id}`)
+            return
+          }
+          definirAcabou(true)
         }}
       />
     </main>

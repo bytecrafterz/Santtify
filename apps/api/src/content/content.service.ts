@@ -9,6 +9,11 @@ import { ordemDoProdutoVivo } from './ordem-do-produto-vivo'
 /** As 26 casas, sempre as mesmas e sempre nesta ordem. */
 const ALFABETO = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
 
+/** "Repetição do versículo" e "repeticao do versiculo" são o mesmo nome. */
+function semAcentos(s: string) {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
+}
+
 /**
  * Leitura de conteúdo para o PWA.
  *
@@ -278,6 +283,7 @@ export class ContentService {
       },
     })
     const casas = await this.casasComoCategorias(project.id)
+    const criadas = await this.reservaPeloQuadrado(project, casas)
 
     const faixas = contents.flatMap((c) =>
       c.blocks.map((b) => ({
@@ -325,8 +331,8 @@ export class ContentService {
         // O rótulo do bloco descreve a faixa ("Explicação e música"); a
         // categoria é o que agrupa as faixas entre letras diferentes.
         rotulo: b.label,
-        categoria: this.categoriaEfectiva(b, casas)?.slug ?? null,
-        categoriaNome: this.categoriaEfectiva(b, casas)?.name ?? null,
+        categoria: this.categoriaEfectiva(b, casas, criadas)?.slug ?? null,
+        categoriaNome: this.categoriaEfectiva(b, casas, criadas)?.name ?? null,
         url: b.asset!.url,
         mimeType: b.asset!.mimeType,
         durationMs: b.asset!.durationMs,
@@ -341,7 +347,7 @@ export class ContentService {
     >()
     for (const c of contents) {
       for (const b of c.blocks) {
-        const categoria = this.categoriaEfectiva(b, casas)
+        const categoria = this.categoriaEfectiva(b, casas, criadas)
         if (!categoria) continue
         const atual = porCategoria.get(categoria.slug)
         if (atual) atual.total++
@@ -365,6 +371,7 @@ export class ContentService {
   async porSlug(projectSlug: string, contentSlug: string) {
     const project = await this.projeto(projectSlug)
     const casas = await this.casasComoCategorias(project.id)
+    const criadas = await this.reservaPeloQuadrado(project, casas)
 
     const content = await this.prisma.content.findUnique({
       where: { projectId_slug: { projectId: project.id, slug: contentSlug } },
@@ -517,8 +524,8 @@ export class ContentService {
             text: b.text,
             url: b.url,
             linkUpgrade: b.linkUpgrade,
-            categoria: this.categoriaEfectiva(b, casas)?.slug ?? null,
-            categoriaNome: this.categoriaEfectiva(b, casas)?.name ?? null,
+            categoria: this.categoriaEfectiva(b, casas, criadas)?.slug ?? null,
+            categoriaNome: this.categoriaEfectiva(b, casas, criadas)?.name ?? null,
             asset: b.asset,
             arte: b.imageAsset?.url ?? null,
             /*
@@ -690,14 +697,61 @@ export class ContentService {
     return new Map([...porCasa].map(([casa, c]) => [casa, { slug: c.slug, name: c.name, position: c.position }]))
   }
 
-  /** A categoria de um bloco: a sua, ou a da casa quando o projeto não tem nenhuma. */
+  /**
+   * As categorias criadas no painel, para a reserva pelo nome do quadrado da
+   * `categoriaEfectiva` — ou nula, quando essa reserva não se aplica.
+   *
+   * NÃO SE APLICA AO ALFABETO. Lá há faixas sem categoria em quadrados com
+   * nome (Música na Letra E e na L, Explicação na M), e foi lá que ele pediu,
+   * em 02/09, que os áudios sem categoria nunca tocassem sozinhos. Mudar isso
+   * sem ele pedir faria começar a tocar sozinho o que ele deixou de fora.
+   */
+  private async reservaPeloQuadrado(
+    project: { id: string; sequencia: string },
+    casas: Map<number, unknown> | null,
+  ): Promise<Array<{ slug: string; name: string; position: number }> | null> {
+    if (casas || project.sequencia === 'LETRAS') return null
+    return this.prisma.blockCategory.findMany({
+      where: { projectId: project.id },
+      select: { slug: true, name: true, position: true },
+    })
+  }
+
+  /**
+   * A categoria de um bloco: a sua; a da casa quando o projeto não tem nenhuma;
+   * e, num projeto por dias com categorias, o NOME DO QUADRADO quando o bloco
+   * não tem (ver `reservaPeloQuadrado`).
+   *
+   * ESTA ÚLTIMA É DE 24/10. No Minha Identidade há categorias criadas (a
+   * Explicação), e por isso as casas não serviam de categoria. Só que os
+   * quadrados Música e Repetição do versículo nunca receberam uma, e a
+   * sequência, que só anda entre faixas com categoria, parava no fim de cada
+   * música: "quando uma música termina, a reprodução para". O quadrado já diz o
+   * que a faixa é. Se houver uma categoria criada com o mesmo nome, é essa; se
+   * não, o nome do quadrado vale como categoria.
+   *
+   * Uma publicação solta, sem quadrado e sem categoria, continua de fora da
+   * sequência: é o caso dos avisos que ele pediu em 02/09 para nunca tocarem sozinhos.
+   */
   private categoriaEfectiva(
-    b: { slot: number | null; category: { slug: string; name: string; position?: number } | null },
+    b: {
+      slot: number | null
+      label?: string | null
+      category: { slug: string; name: string; position?: number } | null
+    },
     casas: Map<number, { slug: string; name: string; position: number }> | null,
+    criadas: Array<{ slug: string; name: string; position: number }> | null = null,
   ): { slug: string; name: string; position: number } | null {
     if (b.category) return { slug: b.category.slug, name: b.category.name, position: b.category.position ?? 0 }
-    if (!casas || b.slot == null) return null
-    return casas.get(b.slot) ?? null
+    if (b.slot == null) return null
+    if (casas) return casas.get(b.slot) ?? null
+    const nome = b.label?.trim()
+    if (!criadas || !nome) return null
+    const igual = criadas.find((c) => semAcentos(c.name) === semAcentos(nome))
+    if (igual) return igual
+    // O slug sai do nome, e não da casa: o mesmo número de casa pode ter nomes
+    // diferentes de dia para dia, e cada nome é o seu filtro.
+    return { slug: `quadrado-${semAcentos(nome).replace(/[^a-z0-9]+/g, '-')}`, name: nome, position: 100 + b.slot }
   }
 
   async categoriasDoProjeto(projectSlug: string) {

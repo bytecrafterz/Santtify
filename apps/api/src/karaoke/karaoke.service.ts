@@ -86,7 +86,49 @@ export class KaraokeService {
       },
       frases: bloco.letraSincronizada.frases as unknown as Frase[],
       destaques: await this.destaquesDoProjeto(projeto.id),
+      proxima: await this.proximoKaraoke(projeto.id, bloco.id),
     }
+  }
+
+  /**
+   * O KARAOKÊ SEGUINTE (24/10): "o karaokê também deve avançar automaticamente
+   * para a próxima faixa quando terminar, sem parar entre uma e outra".
+   *
+   * São as faixas do projeto com karaokê no ar, na ordem da reprodução
+   * contínua das músicas: por letra ou por dia e, dentro de cada casa, pela
+   * ordem do painel. No fim da lista pára — "até ao fim da lista". Uma faixa de
+   * fora das casas (a introdução, o Produto Vivo) não tem seguinte.
+   */
+  private async proximoKaraoke(projectId: string, blocoId: string): Promise<{ id: string } | null> {
+    const blocos = await this.prisma.contentBlock.findMany({
+      where: {
+        assetId: { not: null },
+        letraSincronizada: { is: { publicada: true } },
+        content: {
+          projectId,
+          status: ContentStatus.PUBLISHED,
+          OR: [{ letra: { not: null } }, { ordinal: { not: null } }],
+        },
+      },
+      select: {
+        id: true,
+        position: true,
+        meta: true,
+        content: { select: { letra: true, ordinal: true, position: true } },
+      },
+    })
+    const casa = (b: (typeof blocos)[number]) => b.content.letra ?? String(b.content.ordinal ?? 0).padStart(4, '0')
+    const fila = blocos
+      .filter((b) => (b.meta as Record<string, unknown> | null)?.foraDoAr !== true)
+      .sort(
+        (a, b) =>
+          (casa(a) < casa(b) ? -1 : casa(a) > casa(b) ? 1 : 0) ||
+          a.content.position - b.content.position ||
+          a.position - b.position,
+      )
+    const aqui = fila.findIndex((b) => b.id === blocoId)
+    const seguinte = aqui >= 0 ? fila[aqui + 1] : undefined
+    return seguinte ? { id: seguinte.id } : null
   }
 
   // ─── PAINEL: A LETRA DE UMA FAIXA ───────────────────────────────────

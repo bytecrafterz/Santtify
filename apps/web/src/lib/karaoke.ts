@@ -21,6 +21,8 @@ export interface KaraokeParaTocar {
   }
   frases: Frase[]
   destaques: Destaque[]
+  /** O karaokê que entra quando este acaba; nulo no fim da lista. */
+  proxima: { id: string } | null
 }
 
 export interface PalavraDaLista {

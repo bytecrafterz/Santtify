@@ -1,6 +1,7 @@
 'use client'
 
 import { definirCategoriaATocar } from './categoria-a-tocar'
+import { manterEcraLigado } from './ecra-ligado'
 import { botoesDaSessao, descreverNaSessao } from './sessao-de-midia'
 import { faixaNaFila, prepararFila, projetoDaFila, proximaDaFila, type FaixaDaFila } from './tocar-em-sequencia'
 import { rastrear } from './track'
@@ -113,7 +114,10 @@ function oElemento(): HTMLAudioElement {
   a.addEventListener('loadedmetadata', medir)
   a.addEventListener('durationchange', medir)
   a.addEventListener('play', aoComecar)
-  a.addEventListener('pause', () => publicar({ tocando: false }))
+  a.addEventListener('pause', () => {
+    publicar({ tocando: false })
+    manterEcraLigado(false)
+  })
   a.addEventListener('ended', aoTerminar)
   document.body.appendChild(a)
   elemento = a
@@ -137,6 +141,7 @@ function carregar(f: FaixaATocar) {
 
 function aoComecar() {
   publicar({ tocando: true })
+  manterEcraLigado(true)
   if (!faixa) return
   /* Diz à página inteira o que está a tocar: é o que acende a categoria certa
      no menu, também quando a faixa seguinte entra sozinha. */
