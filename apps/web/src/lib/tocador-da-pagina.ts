@@ -61,9 +61,11 @@ export interface EstadoDoTocador {
   tocando: boolean
   agora: number
   total: number
+  /** Repetir a faixa que está a tocar, sem fim (ver `alternarRepetir`). */
+  repetir: boolean
 }
 
-const PARADO: EstadoDoTocador = { faixaId: null, tocando: false, agora: 0, total: 0 }
+const PARADO: EstadoDoTocador = { faixaId: null, tocando: false, agora: 0, total: 0, repetir: false }
 let estado: EstadoDoTocador = PARADO
 const ouvintes = new Set<() => void>()
 let elemento: HTMLAudioElement | null = null
@@ -82,6 +84,14 @@ let quemAbreCasas = 0
 let filaPropria: FaixaATocar[] | null = null
 /** A página onde a faixa foi tocada com o dedo: para onde o tocador global leva. */
 let paginaDeOrigem: string | null = null
+/**
+ * Repetir: esta faixa já voltou ao início sozinha pelo menos uma vez, e o
+ * `play` que vem a seguir é o recomeço e não um toque (ver `alternarRepetir`).
+ */
+let voltaRepetida = false
+let recomecoAutomatico = false
+/** Quanto antes do fim o repetir volta ao início: o `timeupdate` chega ~4×/s, e mais devagar com o telefone ocupado. O fim de uma música é silêncio ou fade. */
+const ANTES_DO_FIM = 0.6
 
 function publicar(parcial: Partial<EstadoDoTocador>) {
   estado = { ...estado, ...parcial }
@@ -103,7 +113,24 @@ function oElemento(): HTMLAudioElement {
   a.preload = 'auto'
   a.setAttribute('controlsList', 'nodownload')
   a.addEventListener('contextmenu', (e) => e.preventDefault())
-  a.addEventListener('timeupdate', () => publicar({ agora: a.currentTime }))
+  a.addEventListener('timeupdate', () => {
+    publicar({ agora: a.currentTime })
+    /* Repetir: um instante antes do fim volta ao início SEM PARAR. Assim a
+       faixa nunca chega a acabar e não é preciso pedir outro play — ver
+       `alternarRepetir`. Se este instante passar sem ninguém o ver, o `ended`
+       recomeça-a na mesma. */
+    if (
+      estado.repetir &&
+      !a.paused &&
+      Number.isFinite(a.duration) &&
+      a.duration > 2 &&
+      a.duration - a.currentTime < ANTES_DO_FIM
+    ) {
+      contarAteAoFim()
+      voltaRepetida = true
+      a.currentTime = 0
+    }
+  })
   const medir = () => {
     if (Number.isFinite(a.duration) && a.duration > 0) publicar({ total: a.duration })
     if (saltarPara !== null) {
@@ -127,6 +154,7 @@ function oElemento(): HTMLAudioElement {
 function carregar(f: FaixaATocar) {
   const a = oElemento()
   faixa = f
+  voltaRepetida = false
   a.src = f.url
   publicar({ faixaId: f.id, agora: 0, total: f.duracaoMs ? f.duracaoMs / 1000 : 0 })
   descreverNaSessao({ titulo: f.titulo, rotulo: f.rotulo, capa: f.capa })
@@ -143,6 +171,11 @@ function aoComecar() {
   publicar({ tocando: true })
   manterEcraLigado(true)
   if (!faixa) return
+  /* O recomeço do repetir não é um play de ninguém: não se regista outra vez. */
+  if (recomecoAutomatico) {
+    recomecoAutomatico = false
+    return
+  }
   /* Diz à página inteira o que está a tocar: é o que acende a categoria certa
      no menu, também quando a faixa seguinte entra sozinha. */
   definirCategoriaATocar(faixa.categoria)
@@ -156,10 +189,10 @@ function aoComecar() {
   }
 }
 
-function aoTerminar() {
+/** A audição até ao fim conta uma vez; as voltas do repetir não somam. */
+function contarAteAoFim() {
   const terminada = faixa
-  publicar({ tocando: false })
-  if (!terminada) return
+  if (!terminada || voltaRepetida) return
   aoAcabar.get(terminada.id)?.forEach((f) => f())
   if (projectId) {
     void rastrear({
@@ -169,6 +202,28 @@ function aoTerminar() {
       props: { bloco: terminada.nomeDoBloco, blockId: terminada.id, ...terminada.rastreio },
     })
   }
+}
+
+function aoTerminar() {
+  const terminada = faixa
+  if (!terminada) {
+    publicar({ tocando: false })
+    return
+  }
+  contarAteAoFim()
+  if (estado.repetir) {
+    voltaRepetida = true
+    recomecoAutomatico = true
+    /* Só o play, sem pôr o tempo a zero antes: numa faixa que acabou, o
+       próprio play volta ao início. Zerar primeiro e dar play a seguir
+       deixou-a parada no WebKit 4 vezes em 4; só o play deu voltas 4 em 4. */
+    void oElemento().play().catch(() => {
+      recomecoAutomatico = false
+      publicar({ tocando: false })
+    })
+    return
+  }
+  publicar({ tocando: false })
   avancar()
 }
 
@@ -320,13 +375,41 @@ export function tocarAnterior() {
   recuar()
 }
 
-/** Fechar o tocador global: pára e esquece a faixa. */
+/** Fechar o tocador global: pára e esquece a faixa. A escolha de repetir fica. */
 export function pararTudo() {
   elemento?.pause()
   faixa = null
   filaPropria = null
-  publicar(PARADO)
+  publicar({ ...PARADO, repetir: estado.repetir })
   botoesDaSessao({})
+}
+
+/**
+ * REPETIR A MÚSICA QUE ESTÁ A TOCAR (02/12).
+ *
+ * "Se for uma faixa só, ter a opção de deixá-la repetindo. Assim consigo
+ * continuar ouvindo sem interromper o trabalho." — 27/11.
+ *
+ * UM INSTANTE ANTES DO FIM, VOLTA AO INÍCIO SEM PARAR (no `timeupdate`), e
+ * se esse instante escapar, recomeça no `ended` no mesmo elemento — o
+ * caminho que leva à faixa seguinte com o telefone bloqueado.
+ *
+ * O `loop` do elemento seria o óbvio, e medi antes de o usar: no WebKit (o
+ * motor do iPhone) tocou uma volta, regressou ao zero e ficou parado. Voltar
+ * ao início sem a faixa chegar a parar não precisa de play nenhum, e foi o
+ * que deu voltas seguidas.
+ *
+ * As reproduções do cartão contam audições até ao fim (regra dele de 30/08):
+ * a primeira volta conta, as seguintes não — horas de repetir a mesma
+ * música a trabalhar não são centenas de pessoas a ouvi-la.
+ *
+ * Vale para a faixa que estiver a tocar, seja qual for: o "seguinte" (o botão
+ * ou o do ecrã bloqueado) continua a passar à próxima, e é essa que passa a
+ * repetir. Fica ligado pela plataforma toda até ele o desligar; ao abrir a
+ * aplicação de novo começa desligado.
+ */
+export function alternarRepetir() {
+  publicar({ repetir: !estado.repetir })
 }
 
 /** A faixa carregada agora, com o que o tocador global precisa de mostrar. */

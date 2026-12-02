@@ -19324,3 +19324,60 @@ a.pi-cartao:hover .pi-cartao-seta {
 html.com-tocador-global body {
   padding-bottom: 76px;
 }
+
+/* ── Repetir esta música (02/12) ─────────────────────────────────────
+   Desligado é discreto como os outros botões secundários; ligado fica roxo,
+   que na plataforma quer dizer "isto está a tocar". */
+.player-onda .repetir-faixa {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+}
+
+.player-onda .repetir-faixa.ligado,
+.tocador-global .tg-repetir.ligado {
+  background: #7c3aed;
+  color: #fff;
+}
+
+.tocador-global .tg-repetir {
+  width: 38px;
+  height: 38px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.tocador-controles .repetir {
+  display: grid;
+  place-items: center;
+  min-width: 52px;
+}
+
+.tocador-controles .repetir.ligado {
+  background: var(--cor-tocar);
+  border-color: var(--cor-tocar);
+  color: #fff;
+}
+
+/* Com o botão de repetir, a linha do cartão que toca perde ~40px. A onda tem 42
+   barras de 2px com 2px entre elas (166px no mínimo) e num iPhone de 390px
+   passava por baixo do tempo. Só nesse cartão as barras apertam; e a onda
+   nunca transborda, em nenhum. */
+.player-onda .onda {
+  overflow: hidden;
+}
+
+.player-onda:has(.repetir-faixa) .onda {
+  gap: 1px;
+}
+
+.player-onda:has(.repetir-faixa) .barra {
+  min-width: 1px;
+}

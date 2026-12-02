@@ -11,8 +11,10 @@ import {
   lerCategoriaATocar,
   lerCategoriaNoServidor,
 } from '@/lib/categoria-a-tocar'
+import { IconeRepetir } from './IconeRepetir'
 import {
   alternarFaixa,
+  alternarRepetir,
   assinarTocador,
   irParaPonto,
   lerTocador,
@@ -224,6 +226,21 @@ export function TocadorDeOnda({
         </button>
 
         <span className="tempo">{tempo(total)}</span>
+
+        {/* REPETIR (02/12): só no cartão da música que está a tocar, que é a
+            que ele quer deixar a repetir enquanto trabalha. */}
+        {minha && (
+          <button
+            type="button"
+            className={tocador.repetir ? 'repetir-faixa ligado' : 'repetir-faixa'}
+            onClick={alternarRepetir}
+            aria-pressed={tocador.repetir}
+            aria-label="Repetir esta música"
+            title={tocador.repetir ? 'Repetindo esta música' : 'Repetir esta música'}
+          >
+            <IconeRepetir />
+          </button>
+        )}
 
         {/* OS TRÊS PONTOS DEIXAM DE DESCARREGAR O FICHEIRO.
             Isto era um link com `download`, e num iPhone o Safari respondia

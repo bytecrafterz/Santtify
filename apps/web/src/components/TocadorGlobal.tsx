@@ -2,8 +2,10 @@
 
 import { useRouter, usePathname } from 'next/navigation'
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { IconeRepetir } from './IconeRepetir'
 import {
   alternarOQueToca,
+  alternarRepetir,
   assinarTocador,
   enderecoDaFaixaAtual,
   faixaAtual,
@@ -147,6 +149,15 @@ export function TocadorGlobal() {
             <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
           </svg>
         )}
+      </button>
+      <button
+        type="button"
+        className={estado.repetir ? 'tg-botao tg-repetir ligado' : 'tg-botao tg-repetir'}
+        onClick={alternarRepetir}
+        aria-pressed={estado.repetir}
+        aria-label="Repetir esta música"
+      >
+        <IconeRepetir />
       </button>
       <button type="button" className="tg-botao" onClick={tocarSeguinte} aria-label="Próxima">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden>

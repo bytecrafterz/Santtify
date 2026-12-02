@@ -4,8 +4,10 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { CategoriaDeAudio, Faixa } from '@/lib/api'
 import { plural } from '@/lib/numeros'
+import { IconeRepetir } from './IconeRepetir'
 import {
   alternarFaixa,
+  alternarRepetir,
   assinarTocador,
   lerTocador,
   lerTocadorNoServidor,
@@ -243,6 +245,16 @@ export function Playlist({
             aria-label="Próxima música"
           >
             ▶▶
+          </button>
+          {/* Repetir a que está a tocar, em vez de seguir para a próxima (02/12). */}
+          <button
+            type="button"
+            className={tocador.repetir ? 'secundario repetir ligado' : 'secundario repetir'}
+            onClick={alternarRepetir}
+            aria-pressed={tocador.repetir}
+            aria-label="Repetir esta música"
+          >
+            <IconeRepetir tamanho={20} />
           </button>
         </div>
       </div>
